@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>关键帧 - 电子拼贴工具</title>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; }
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #FFFFFF;
+      color: #000000;
+      -webkit-font-smoothing: antialiased;
+    }
+    .transparent-grid {
+      background-image:
+        linear-gradient(45deg, #E5E5E5 25%, transparent 25%),
+        linear-gradient(-45deg, #E5E5E5 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #E5E5E5 75%),
+        linear-gradient(-45deg, transparent 75%, #E5E5E5 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+    }
+    .selected-element { outline: 1px dashed #000000; outline-offset: 4px; }
+    .handle {
+      position: absolute;
+      width: 8px;
+      height: 8px;
+      background: white;
+      border: 1px solid black;
+    }
+    .handle-nw { top: -4px; left: -4px; cursor: nw-resize; }
+    .handle-ne { top: -4px; right: -4px; cursor: ne-resize; }
+    .handle-sw { bottom: -4px; left: -4px; cursor: sw-resize; }
+    .handle-se { bottom: -4px; right: -4px; cursor: se-resize; }
+    .handle-rotate {
+      top: -24px;
+      left: 50%;
+      transform: translateX(-50%);
+      border-radius: 50%;
+      cursor: grab;
+    }
+    .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .hide-scrollbar::-webkit-scrollbar { display: none; }
+    input[type="range"] {
+      -webkit-appearance: none;
+      width: 100%;
+      height: 2px;
+      background: #E5E5E5;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 12px;
+      height: 12px;
+      background: #000000;
+      cursor: pointer;
+    }
+    input[type="color"] {
+      -webkit-appearance: none;
+      border: none;
+      cursor: pointer;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+    }
+    input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+    input[type="color"]::-webkit-color-swatch { border: none; }
+    .fade-enter-active, .fade-leave-active { transition: opacity 0.2s ease; }
+    .fade-enter-from, .fade-leave-to { opacity: 0; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <script>
+    const { createApp, ref, computed, reactive } = Vue;
+
+    // Mock 数据
+    const presetSizes = [
+      { name: '1:1', width: 1080, height: 1080, ratio: '1:1' },
+      { name: '4:5', width: 1080, height: 1350, ratio: '4:5' },
+      { name: '9:16', width: 1080, height: 1920, ratio: '9:16' },
+      { name: '16:9', width: 1920, height: 1080, ratio: '16:9' },
+      { name: 'A4', width: 1240, height: 1754, ratio: '1:1.41' },
+      { name: '自定义', width: 1080, height: 1080, ratio: 'custom' },
+    ];
+
+    const presetColors = [
+      '#FFFFFF', '#000000', '#F5F5F5', '#E5E5E5', '#D4D4D4',
+      '#A3A3A3', '#737373', '#525252', '#404040', '#262626', '#171717', '#0A0A0A'
+    ];
+
+    const mockMaterials = [
+      {
+        id: '1', name: '花朵',
+        src: 'https://images.unsplash.com/photo-1490750967868-88aa4486c946?w=400&h=400&fit=crop',
+        width: 200, height: 200, x: 440, y: 440, rotation: 0, scale: 1, opacity: 1, zIndex: 1,
+        strokeWidth: 0, strokeColor: '#000000',
+        shadowBlur: 0, shadowColor: '#000000', shadowOffsetX: 0, shadowOffsetY: 0,
+        brightness: 100, contrast: 100, saturation: 100, edgeTorn: false,
+      },
+      {
+        id: '2', name: '人物',
+        src: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&h=400&fit=crop',
+        width: 150, height: 200, x: 300, y: 400, rotation: -5, scale: 1.2, opacity: 1, zIndex: 2,
+        strokeWidth: 2, strokeColor: '#000000',
+        shadowBlur: 10, shadowColor: 'rgba(0,0,0,0.3)', shadowOffsetX: 5, shadowOffsetY: 5,
+        brightness: 110, contrast: 105, saturation: 90, edgeTorn: true,
+      },
+      {
+        id: '3', name: '建筑',
+        src: 'https://images.unsplash.com/photo-1486325212027-8081e485255e?w=400&h=300&fit=crop',
+        width: 200, height: 150, x: 600, y: 500, rotation: 3, scale: 0.9, opacity: 0.9, zIndex: 0,
+        strokeWidth: 0, strokeColor: '#000000',
+        shadowBlur: 0, shadowColor: '#000000', shadowOffsetX: 0, shadowOffsetY: 0,
+        brightness: 100, contrast: 100, saturation: 100, edgeTorn: false,
+      },
+    ];
+
+    const mockUploadedFiles = [
+      { id: '1', name: 'photo1.jpg', preview: 'https://images.unsplash.com/photo-1490750967868-88aa4486c946?w=100&h=100&fit=crop', status: 'completed', progress: 100, materialId: '1' },
+      { id: '2', name: 'photo2.jpg', preview: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop', status: 'completed', progress: 100, materialId: '2' },
+      { id: '3', name: 'photo3.jpg', preview: 'https://images.unsplash.com/photo-1486325212027-8081e485255e?w=100&h=100&fit=crop', status: 'processing', progress: 65 },
+      { id: '4', name: 'photo4.jpg', preview: 'https://images.unsplash.com/photo-1518837695005-2083093ee35b?w=100&h=100&fit=crop', status: 'pending', progress: 0 },
+    ];
+
+    const App = {
+      setup() {
+        // 状态
+        const canvasSettings = reactive({
+          width: 1080,
+          height: 1080,
+          backgroundType: 'transparent',
+          backgroundColor: '#FFFFFF',
+        });
+        const materials = ref([...mockMaterials]);
+        const uploadedFiles = ref([...mockUploadedFiles]);
+        const selectedMaterialId = ref('2'); // 默认选中人物
+        const isOnboardingShown = ref(false);
+        const isModelLoading = ref(false);
+        const modelLoadingProgress = ref(0);
+        const selectedPreset = ref('1:1');
+        const scale = ref(0.6);
+        const expandedSections = reactive({ canvas: true, material: true });
+        const dontShowAgain = ref(false);
+
+        // 计算属性
+        const selectedMaterial = computed(() => {
+          return materials.value.find(m => m.id === selectedMaterialId.value) || null;
+        });
+
+        const sortedMaterials = computed(() => {
+          return [...materials.value].sort((a, b) => a.zIndex - b.zIndex);
+        });
+
+        const maxZIndex = computed(() => {
+          if (materials.value.length === 0) return 0;
+          return Math.max(...materials.value.map(m => m.zIndex));
+        });
+
+        // 检查本地存储
+        const checkOnboarding = () => {
+          const shown = localStorage.getItem('keyframe-onboarding-shown');
+          if (shown === 'true') {
+            isOnboardingShown.value = true;
+          }
+        };
+
+        // 方法
+        const start = () => {
+          if (dontShowAgain.value) {
+            localStorage.setItem('keyframe-onboarding-shown', 'true');
+          }
+          isModelLoading.value = true;
+          // 模拟加载进度
+          let progress = 0;
+          const interval = setInterval(() => {
+            progress += 5;
+            modelLoadingProgress.value = progress;
+            if (progress >= 100) {
+              clearInterval(interval);
+              setTimeout(() => {
+                isOnboardingShown.value = true;
+                isModelLoading.value = false;
+              }, 300);
+            }
+          }, 100);
+        };
+
+        const closeOnboarding = () => {
+          isOnboardingShown.value = true;
+        };
+
+        const selectMaterial = (id) => {
+          selectedMaterialId.value = id;
+        };
+
+        const deleteMaterial = (id) => {
+          materials.value = materials.value.filter(m => m.id !== id);
+          uploadedFiles.value = uploadedFiles.value.filter(f => f.materialId !== id);
+          if (selectedMaterialId.value === id) {
+            selectedMaterialId.value = null;
+          }
+        };
+
+        const bringToFront = (id) => {
+          const material = materials.value.find(m => m.id === id);
+          if (material) {
+            material.zIndex = maxZIndex.value + 1;
+          }
+        };
+
+        const sendToBack = (id) => {
+          const minZ = Math.min(...materials.value.map(m => m.zIndex));
+          const material = materials.value.find(m => m.id === id);
+          if (material) {
+            material.zIndex = minZ - 1;
+          }
+        };
+
+        const applyPreset = () => {
+          const preset = presetSizes.find(p => p.name === selectedPreset.value);
+          if (preset && preset.name !== '自定义') {
+            canvasSettings.width = preset.width;
+            canvasSettings.height = preset.height;
+          }
+        };
+
+        const zoomIn = () => { scale.value = Math.min(scale.value + 0.1, 2); };
+        const zoomOut = () => { scale.value = Math.max(scale.value - 0.1, 0.3); };
+        const resetZoom = () => { scale.value = 0.6; };
+
+        const getStatusText = (status) => {
+          const map = { pending: '待处理', processing: '处理中', completed: '完成', error: '失败' };
+          return map[status];
+        };
+
+        const handleFileUpload = () => {
+          alert('演示模式：点击上传会打开文件选择器');
+        };
+
+        const processAll = () => {
+          alert('演示：批量处理所有待处理图片');
+        };
+
+        const clearAll = () => {
+          if (confirm('确定清空所有素材吗？')) {
+            uploadedFiles.value = [];
+            materials.value = [];
+            selectedMaterialId.value = null;
+          }
+        };
+
+        const exportImage = () => {
+          alert('演示：将导出 PNG 图片 (1080×1080)');
+        };
+
+        checkOnboarding();
+
+        return {
+          canvasSettings, materials, uploadedFiles, selectedMaterialId,
+          isOnboardingShown, isModelLoading, modelLoadingProgress,
+          selectedPreset, scale, expandedSections, dontShowAgain,
+          selectedMaterial, sortedMaterials, presetSizes, presetColors,
+          start, closeOnboarding, selectMaterial, deleteMaterial,
+          bringToFront, sendToBack, applyPreset, zoomIn, zoomOut, resetZoom,
+          getStatusText, handleFileUpload, processAll, clearAll, exportImage,
+        };
+      },
+
+      template: `
+        <div class="flex flex-col h-screen bg-white">
+          <!-- 首次使用引导 -->
+          <div v-if="!isOnboardingShown" class="fixed inset-0 bg-white/95 flex items-center justify-center z-50" @click.self="closeOnboarding">
+            <div class="bg-white border border-black p-12 max-w-sm w-11/12 text-center">
+              <svg class="mx-auto mb-6" width="64" height="64" viewBox="0 0 40 40">
+                <rect x="4" y="4" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M20 12 L28 20 L20 28 L12 20 Z" fill="none" stroke="currentColor" stroke-width="1.5"/>
+              </svg>
+              <h1 class="text-2xl font-medium mb-4">欢迎使用关键帧</h1>
+              <p class="text-sm text-gray-600 mb-8 leading-relaxed">
+                「关键帧」是一款纯前端运行的拼贴工具。<br>
+                首次使用需要加载 AI 模型（约 5-10MB），<br>
+                请保持网络畅通。
+              </p>
+              <div v-if="isModelLoading" class="w-full mb-6">
+                <div class="flex justify-between text-xs mb-2">
+                  <span>正在加载 AI 模型...</span>
+                  <span>{{ modelLoadingProgress }}%</span>
+                </div>
+                <div class="h-px bg-gray-200 w-full">
+                  <div class="h-full bg-black transition-all" :style="{ width: modelLoadingProgress + '%' }"></div>
+                </div>
+              </div>
+              <button v-else class="px-8 py-3 border border-black text-sm hover:bg-black hover:text-white transition-colors" @click="start">
+                开始使用
+              </button>
+              <label class="flex items-center justify-center gap-2 mt-6 text-xs text-gray-500 cursor-pointer">
+                <input type="checkbox" v-model="dontShowAgain" class="w-3 h-3 border border-gray-400">
+                <span>不再显示</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- 顶部栏 -->
+          <header class="flex items-center justify-between px-6 h-14 border-b border-black bg-white">
+            <div class="flex items-center gap-2">
+              <svg width="24" height="24" viewBox="0 0 40 40">
+                <rect x="4" y="4" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M20 12 L28 20 L20 28 L12 20 Z" fill="none" stroke="currentColor" stroke-width="1.5"/>
+              </svg>
+              <span class="text-lg font-medium tracking-tight">关键帧</span>
+            </div>
+            <div class="flex items-center gap-4">
+              <span class="text-xs text-gray-500">{{ canvasSettings.width }} × {{ canvasSettings.height }}</span>
+              <div class="w-px h-4 bg-gray-300"></div>
+              <button class="flex items-center gap-2 px-4 py-1.5 border border-black text-sm hover:bg-black hover:text-white transition-colors" @click="exportImage">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                <span>导出</span>
+              </button>
+            </div>
+          </header>
+
+          <!-- 主工作区 -->
+          <div class="flex flex-1 overflow-hidden">
+            <!-- 左侧素材库 -->
+            <div class="w-64 border-r border-black flex flex-col bg-white">
+              <div class="flex items-center justify-between px-4 h-12 border-b border-gray-200">
+                <span class="text-sm font-medium">素材库</span>
+                <span class="text-xs text-gray-500">{{ materials.length }}</span>
+              </div>
+              <div class="p-4 border-b border-gray-200">
+                <div class="flex flex-col items-center justify-center w-full h-24 border border-dashed border-gray-300 cursor-pointer hover:border-black transition-colors" @click="handleFileUpload">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="mb-2 text-gray-400">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="17 8 12 3 7 8"/>
+                    <line x1="12" y1="3" x2="12" y2="15"/>
+                  </svg>
+                  <span class="text-xs text-gray-500">点击上传</span>
+                </div>
+              </div>
+              <div class="flex-1 overflow-y-auto p-4 space-y-3 hide-scrollbar">
+                <div v-for="file in uploadedFiles" :key="file.id"
+                  class="flex items-center gap-3 p-2 border cursor-pointer hover:border-black transition-colors"
+                  :class="file.materialId === selectedMaterialId ? 'border-black' : 'border-gray-200'"
+                  @click="file.materialId && selectMaterial(file.materialId)">
+                  <div class="w-12 h-12 bg-gray-100 flex-shrink-0 overflow-hidden">
+                    <img :src="file.preview" class="w-full h-full object-cover">
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="text-xs truncate">{{ file.name }}</div>
+                    <span class="text-[10px] px-1.5 py-0.5 border"
+                      :class="{
+                        'border-gray-300 text-gray-500': file.status === 'pending',
+                        'border-black text-black': file.status === 'processing',
+                        'border-black bg-black text-white': file.status === 'completed',
+                        'border-red-500 text-red-500': file.status === 'error'
+                      }">
+                      {{ getStatusText(file.status) }}
+                    </span>
+                  </div>
+                  <button class="p-1 hover:bg-gray-100" @click.stop="file.materialId && deleteMaterial(file.materialId)">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                      <line x1="18" y1="6" x2="6" y2="18"/>
+                      <line x1="6" y1="6" x2="18" y2="18"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="p-4 border-t border-gray-200 space-y-2">
+                <button class="w-full py-2 text-xs border border-black hover:bg-black hover:text-white transition-colors" @click="processAll">批量处理</button>
+                <button class="w-full py-2 text-xs border border-gray-300 text-gray-500 hover:border-black hover:text-black transition-colors" @click="clearAll">清空列表</button>
+              </div>
+            </div>
+
+            <!-- 中央画布 -->
+            <div class="flex-1 flex items-center justify-center bg-gray-50 overflow-auto p-8 relative">
+              <div class="relative bg-white shadow-sm origin-center transition-transform"
+                :style="{
+                  width: canvasSettings.width + 'px',
+                  height: canvasSettings.height + 'px',
+                  transform: 'scale(' + scale + ')',
+                  backgroundColor: canvasSettings.backgroundType === 'solid' ? canvasSettings.backgroundColor : 'transparent'
+                }"
+                :class="{ 'transparent-grid': canvasSettings.backgroundType === 'transparent' }"
+                @click.self="selectMaterial(null)">
+                <div v-for="material in sortedMaterials" :key="material.id"
+                  class="absolute cursor-move"
+                  :class="{ 'selected-element': material.id === selectedMaterialId }"
+                  :style="{
+                    left: material.x + 'px',
+                    top: material.y + 'px',
+                    width: material.width * material.scale + 'px',
+                    height: material.height * material.scale + 'px',
+                    transform: 'rotate(' + material.rotation + 'deg)',
+                    opacity: material.opacity,
+                    zIndex: material.zIndex
+                  }"
+                  @click="selectMaterial(material.id)">
+                  <img :src="material.src" class="w-full h-full object-contain pointer-events-none"
+                    :style="{
+                      filter: 'brightness(' + material.brightness + '%) contrast(' + material.contrast + '%) saturate(' + material.saturation + '%)',
+                      boxShadow: material.shadowBlur > 0 ? material.shadowOffsetX + 'px ' + material.shadowOffsetY + 'px ' + material.shadowBlur + 'px ' + material.shadowColor : 'none'
+                    }">
+                  <template v-if="material.id === selectedMaterialId">
+                    <div class="handle handle-nw"></div>
+                    <div class="handle handle-ne"></div>
+                    <div class="handle handle-sw"></div>
+                    <div class="handle handle-se"></div>
+                    <div class="handle handle-rotate"></div>
+                  </template>
+                </div>
+                <div v-if="materials.length === 0" class="absolute inset-0 flex flex-col items-center justify-center text-gray-400">
+                  <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" class="mb-4">
+                    <rect x="3" y="3" width="18" height="18"/>
+                    <circle cx="8.5" cy="8.5" r="1.5"/>
+                    <path d="M21 15l-5-5L5 21"/>
+                  </svg>
+                  <span class="text-sm">上传图片开始创作</span>
+                </div>
+              </div>
+
+              <!-- 画布控制 -->
+              <div class="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-white border border-black px-4 py-2 shadow-lg">
+                <button class="p-1 hover:bg-gray-100" @click="zoomOut">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <circle cx="11" cy="11" r="8"/>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    <line x1="8" y1="11" x2="14" y2="11"/>
+                  </svg>
+                </button>
+                <span class="text-xs min-w-[60px] text-center">{{ Math.round(scale * 100) }}%</span>
+                <button class="p-1 hover:bg-gray-100" @click="zoomIn">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <circle cx="11" cy="11" r="8"/>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    <line x1="11" y1="8" x2="11" y2="14"/>
+                    <line x1="8" y1="11" x2="14" y2="11"/>
+                  </svg>
+                </button>
+                <div class="w-px h-4 bg-gray-300 mx-2"></div>
+                <button class="p-1 hover:bg-gray-100" @click="resetZoom">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                    <polyline points="9 22 9 12 15 12 15 22"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- 右侧编辑面板 -->
+            <div class="w-72 border-l border-black bg-white flex flex-col">
+              <!-- 画布设置 -->
+              <div class="border-b border-gray-200">
+                <div class="flex items-center justify-between px-4 h-10 border-b border-gray-200 cursor-pointer" @click="expandedSections.canvas = !expandedSections.canvas">
+                  <span class="text-sm font-medium">画布设置</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" :class="{ 'rotate-180': expandedSections.canvas }">
+                    <polyline points="6 9 12 15 18 9"/>
+                  </svg>
+                </div>
+                <div v-show="expandedSections.canvas" class="p-4 space-y-4">
+                  <div>
+                    <label class="text-xs text-gray-500 block mb-2">预设尺寸</label>
+                    <select v-model="selectedPreset" class="w-full h-8 px-2 text-sm border border-gray-300 focus:border-black outline-none bg-white" @change="applyPreset">
+                      <option v-for="preset in presetSizes" :key="preset.name" :value="preset.name">{{ preset.name }} ({{ preset.ratio }})</option>
+                    </select>
+                  </div>
+                  <div class="flex gap-2">
+                    <div class="flex-1">
+                      <label class="text-xs text-gray-500 block mb-1">宽</label>
+                      <input v-model.number="canvasSettings.width" type="number" class="w-full h-8 px-2 text-sm border border-gray-300 focus:border-black outline-none">
+                    </div>
+                    <div class="flex-1">
+                      <label class="text-xs text-gray-500 block mb-1">高</label>
+                      <input v-model.number="canvasSettings.height" type="number" class="w-full h-8 px-2 text-sm border border-gray-300 focus:border-black outline-none">
+                    </div>
+                  </div>
+                  <div>
+                    <label class="text-xs text-gray-500 block mb-2">背景类型</label>
+                    <div class="flex gap-2">
+                      <button class="flex-1 py-2 text-xs border transition-colors"
+                        :class="canvasSettings.backgroundType === 'solid' ? 'border-black bg-black text-white' : 'border-gray-300'"
+                        @click="canvasSettings.backgroundType = 'solid'">纯色</button>
+                      <button class="flex-1 py-2 text-xs border transition-colors"
+                        :class="canvasSettings.backgroundType === 'transparent' ? 'border-black bg-black text-white' : 'border-gray-300'"
+                        @click="canvasSettings.backgroundType = 'transparent'">透明</button>
+                    </div>
+                  </div>
+                  <div v-if="canvasSettings.backgroundType === 'solid'">
+                    <label class="text-xs text-gray-500 block mb-2">背景颜色</label>
+                    <div class="grid grid-cols-6 gap-1">
+                      <button v-for="color in presetColors" :key="color" class="w-8 h-8 border border-gray-200"
+                        :style="{ backgroundColor: color }"
+                        :class="{ 'ring-1 ring-black ring-offset-1': canvasSettings.backgroundColor === color }"
+                        @click="canvasSettings.backgroundColor = color"></button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 素材编辑 -->
+              <div v-if="selectedMaterial" class="flex-1 overflow-y-auto hide-scrollbar">
+                <div class="flex items-center justify-between px-4 h-10 border-b border-gray-200">
+                  <span class="text-sm font-medium">素材编辑</span>
+                  <button class="text-xs text-gray-500 hover:text-black" @click="selectMaterial(null)">关闭</button>
+                </div>
+                <div class="p-4 space-y-6">
+                  <div class="flex gap-2">
+                    <button class="flex-1 py-2 text-xs border border-gray-300 hover:border-black" @click="bringToFront(selectedMaterial.id)">置顶</button>
+                    <button class="flex-1 py-2 text-xs border border-gray-300 hover:border-black" @click="sendToBack(selectedMaterial.id)">置底</button>
+                  </div>
+
+                  <div>
+                    <div class="flex items-center justify-between mb-2">
+                      <label class="text-xs text-gray-500">描边</label>
+                      <span class="text-xs">{{ selectedMaterial.strokeWidth }}px</span>
+                    </div>
+                    <input v-model.number="selectedMaterial.strokeWidth" type="range" min="0" max="10" class="w-full">
+                    <div class="flex items-center gap-2 mt-2">
+                      <input v-model="selectedMaterial.strokeColor" type="color">
+                      <span class="text-xs text-gray-500">{{ selectedMaterial.strokeColor }}</span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div class="flex items-center justify-between mb-2">
+                      <label class="text-xs text-gray-500">阴影模糊</label>
+                      <span class="text-xs">{{ selectedMaterial.shadowBlur }}px</span>
+                    </div>
+                    <input v-model.number="selectedMaterial.shadowBlur" type="range" min="0" max="50" class="w-full">
+                  </div>
+
+                  <div class="flex gap-2">
+                    <div class="flex-1">
+                      <label class="text-xs text-gray-500 block mb-1">X偏移</label>
+                      <input v-model.number="selectedMaterial.shadowOffsetX" type="number" class="w-full h-8 px-2 text-sm border border-gray-300 focus:border-black outline-none">
+                    </div>
+                    <div class="flex-1">
+                      <label class="text-xs text-gray-500 block mb-1">Y偏移</label>
+                      <input v-model.number="selectedMaterial.shadowOffsetY" type="number" class="w-full h-8 px-2 text-sm border border-gray-300 focus:border-black outline-none">
+                    </div>
+                  </div>
+
+                  <div>
+                    <div class="flex items-center justify-between mb-2">
+                      <label class="text-xs text-gray-500">亮度</label>
+                      <span class="text-xs">{{ selectedMaterial.brightness }}%</span>
+                    </div>
+                    <input v-model.number="selectedMaterial.brightness" type="range" min="0" max="200" class="w-full">
+                  </div>
+
+                  <div>
+                    <div class="flex items-center justify-between mb-2">
+                      <label class="text-xs text-gray-500">对比度</label>
+                      <span class="text-xs">{{ selectedMaterial.contrast }}%</span>
+                    </div>
+                    <input v-model.number="selectedMaterial.contrast" type="range" min="0" max="200" class="w-full">
+                  </div>
+
+                  <div>
+                    <div class="flex items-center justify-between mb-2">
+                      <label class="text-xs text-gray-500">饱和度</label>
+                      <span class="text-xs">{{ selectedMaterial.saturation }}%</span>
+                    </div>
+                    <input v-model.number="selectedMaterial.saturation" type="range" min="0" max="200" class="w-full">
+                  </div>
+
+                  <div>
+                    <div class="flex items-center justify-between mb-2">
+                      <label class="text-xs text-gray-500">透明度</label>
+                      <span class="text-xs">{{ Math.round(selectedMaterial.opacity * 100) }}%</span>
+                    </div>
+                    <input v-model.number="selectedMaterial.opacity" type="range" min="0" max="1" step="0.01" class="w-full">
+                  </div>
+
+                  <div class="flex items-center justify-between">
+                    <label class="text-xs text-gray-500">边缘毛边效果</label>
+                    <button class="w-10 h-5 border transition-colors relative"
+                      :class="selectedMaterial.edgeTorn ? 'bg-black border-black' : 'bg-white border-gray-300'"
+                      @click="selectedMaterial.edgeTorn = !selectedMaterial.edgeTorn">
+                      <span class="absolute top-0.5 w-4 h-4 bg-white border transition-all"
+                        :class="selectedMaterial.edgeTorn ? 'left-5 border-black' : 'left-0.5 border-gray-300'"></span>
+                    </button>
+                  </div>
+
+                  <button class="w-full py-3 border border-red-500 text-red-500 text-sm hover:bg-red-500 hover:text-white transition-colors" @click="deleteMaterial(selectedMaterial.id)">
+                    删除素材
+                  </button>
+                </div>
+              </div>
+
+              <div v-else class="flex-1 flex flex-col items-center justify-center text-gray-400 p-8">
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" class="mb-2">
+                  <path d="M12 20h9"/>
+                  <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                </svg>
+                <span class="text-xs">选择素材进行编辑</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      `
+    };
+
+    createApp(App).mount('#app');
+  </script>
+</body>
+</html>
